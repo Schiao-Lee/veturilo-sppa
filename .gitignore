@@ -6,6 +6,7 @@ presentation/
 
 # Backup files
 *.bak
+*.bak_*
 
 # R / renv
 .Rhistory
