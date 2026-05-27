@@ -1,0 +1,291 @@
+---
+title: "Spatial Point Pattern Analysis of Warsaw's Veturilo Bike-Sharing Network"
+subtitle: "Are stations clustered, and which urban covariates drive their intensity? A two-district study (Śródmieście vs. Mokotów)"
+author: "Xiao & Thi Ngoc Dieu"
+date: today
+abstract: |
+  We analyse the spatial point pattern of Warsaw Veturilo bike-sharing
+  stations in two contrasting districts — the dense historic core
+  (Śródmieście) and a large mixed/peripheral district (Mokotów). Using
+  kernel intensity estimation, Ripley's *K*/*L* and the pair correlation
+  function with Monte-Carlo envelopes, nonparametric covariate analysis
+  (`rhohat`) and inhomogeneous Poisson process models (`ppm`), we test
+  whether an inhomogeneous Poisson process explains the observed pattern.
+  Apparent clustering in Śródmieście disappears once spatially varying
+  intensity is accounted for; the pattern is well described by an
+  inhomogeneous Poisson process driven primarily by metro proximity.
+  Mokotów shows only weak, borderline inhomogeneity and is effectively
+  consistent with a Poisson process at its smaller sample size.
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: true
+    code-summary: "Show code"
+    embed-resources: true
+    theme: cosmo
+    fig-width: 8
+    fig-height: 6
+  pdf:
+    toc: true
+    number-sections: true
+    pdf-engine: xelatex
+    geometry: margin=1in
+    fig-width: 7
+    fig-height: 5
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+suppressMessages({
+  library(spatstat)
+  library(knitr)
+})
+# Rendered from report/ ; resolve artifacts relative to project root.
+proj <- normalizePath(file.path(getwd(), ".."))
+P    <- function(...) file.path(proj, ...)            # absolute, for R reads
+fig  <- function(x) file.path("..", "figures", x)     # relative, for pandoc
+
+pp     <- readRDS(P("data", "ppp_districts.rds"))
+quad   <- readRDS(P("data", "eda_quadrat.rds"))
+DNAMES <- names(pp)
+SLUG   <- c(`Śródmieście` = "srodmiescie", `Mokotów` = "mokotow")
+```
+
+# Introduction
+
+Veturilo is Warsaw's public bike-sharing system. Station siting is a
+planning decision: stations should be where demand is, which in turn is
+shaped by the urban fabric (transit access, population, centrality). This
+raises two questions a point-pattern analysis can answer rigorously:
+
+1. **Do stations cluster**, or is their placement spatially random?
+2. If structured, **which urban covariates drive station intensity**, and
+   does an *inhomogeneous Poisson process* (independent points, spatially
+   varying intensity) explain the pattern — as opposed to genuine
+   point-to-point interaction?
+
+Per the course constraint (a second group analyses the same data), we do
+not study all of Warsaw but **two contrasting districts**, which also
+keeps point counts and computation modest:
+
+- **Śródmieście** — the dense historic core.
+- **Mokotów** — a large, mixed, partly peripheral district.
+
+# Data and study area
+
+Stations and their precomputed attributes come from the Mendeley dataset
+`pxp72h4wdg/1` (2023, CC BY 4.0). District boundaries are a static Warsaw
+*dzielnice* GeoJSON (a live Overpass query was unreliable). All geometry is
+projected to **EPSG:2180** (metric) so distances, areas and *K*-functions
+are in metres.
+
+```{r tbl-summary}
+rows <- lapply(DNAMES, function(d){
+  p <- pp[[d]]; a <- area.owin(Window(p))/1e6; nn <- nndist(unmark(p))
+  data.frame(District=d, `n stations`=npoints(p),
+             `Area (km²)`=round(a,1),
+             `Intensity (/km²)`=round(npoints(p)/a,2),
+             `Median NN (m)`=round(median(nn),0),
+             check.names=FALSE)
+})
+kable(do.call(rbind, rows),
+      caption="Observation windows and first-order summary. 379/383 stations matched a district (4 outside all polygons).")
+```
+
+Śródmieście packs stations roughly 2.5× more tightly than Mokotów — a
+first hint that intensity is far from constant.
+
+# Methods
+
+The workflow follows standard `spatstat` practice:
+
+- **Construction:** `ppp`/`owin` per district; urban covariates carried as
+  point marks.
+- **Exploration:** kernel intensity (`density.ppp`, several bandwidths)
+  and a quadrat $\chi^2$ test of complete spatial randomness (CSR).
+- **Second order:** Ripley's $K$, $L$ and the pair correlation $g(r)$ with
+  199 Monte-Carlo simulations, tested against **two** null models — a
+  *homogeneous* Poisson process and an *inhomogeneous* Poisson process
+  (kernel-estimated intensity). The contrast is the central test.
+- **Covariates:** nonparametric $\rho(Z)$ via `rhohat`. Distance to the
+  city centre is reconstructed *exactly* by least-squares multilateration
+  of the recorded station-to-centre distances; transit/population
+  covariates are kernel-interpolated proxies.
+- **Model:** inhomogeneous Poisson `ppm`, compared to the homogeneous
+  baseline by AIC and likelihood-ratio tests.
+- **Diagnostics:** $K_{\text{inhom}}$ envelopes simulated *from the fitted
+  model*, smoothed residual fields, lurking-variable and Q–Q plots.
+
+# Exploratory analysis
+
+```{r tbl-quadrat}
+qr <- lapply(DNAMES, function(d){
+  qt <- quad[[d]]
+  data.frame(District=d,
+             `Chi-sq`=round(unname(qt$statistic),2),
+             df=unname(qt$parameter),
+             `p-value`=signif(qt$p.value,3),
+             check.names=FALSE)
+})
+kable(do.call(rbind, qr),
+      caption="Quadrat chi-squared test of homogeneous CSR (3x3 grid).")
+```
+
+Śródmieście rejects homogeneity ($p\approx0.03$); Mokotów does not
+($p\approx0.09$) — but with only ~4 expected points per quadrat the
+$\chi^2$ approximation is unreliable, and the density surfaces below show
+Mokotów is clearly inhomogeneous. This illustrates the low power of
+quadrat tests and motivates Monte-Carlo $K$/$L$ analysis.
+
+::: {layout-ncol=1}
+![Śródmieście — kernel intensity at three bandwidths.](`r fig("04_kde_srodmiescie.png")`){#fig-kde-sro}
+
+![Mokotów — kernel intensity at three bandwidths. Note the steep west→east gradient.](`r fig("04_kde_mokotow.png")`){#fig-kde-mok}
+:::
+
+# Second-order analysis
+
+```{r tbl-kl}
+kl <- lapply(DNAMES, function(d){
+  E <- readRDS(P("data", sprintf("envelopes_%s.rds", SLUG[[d]])))
+  oc <- with(E$K_csr,   r[which(obs>hi|obs<lo)])
+  oi <- with(E$K_inhom, sum(obs>hi|obs<lo))
+  data.frame(District=d,
+    `K vs CSR: outside at r (m)` =
+      if(length(oc)) sprintf("[%.0f, %.0f]", min(oc), max(oc)) else "never",
+    `K vs inhom.: radii outside` =
+      sprintf("%d / %d", oi, length(E$K_inhom$r)),
+    check.names=FALSE)
+})
+kable(do.call(rbind, kl),
+      caption="Where the observed K leaves the 199-sim envelope, under the homogeneous (CSR) and inhomogeneous Poisson nulls.")
+```
+
+In Śródmieście the observed $K$ rises **above** the CSR envelope at
+medium–large scales (apparent clustering) but lies **entirely inside** the
+*inhomogeneous* Poisson envelope at every radius: the clustering is an
+artefact of spatially varying intensity, not point interaction. Mokotów
+shows no detectable second-order departure (low power at $n=35$).
+
+![Two-district synthesis: intensity surface, K vs CSR, and K vs inhomogeneous Poisson.](`r fig("09_comparison.png")`){#fig-compare}
+
+# Covariate analysis
+
+```{r tbl-cor}
+for (d in DNAMES) {
+  cm <- readRDS(P("data", sprintf("covariates_%s.rds", SLUG[[d]])))$cor
+  print(kable(round(cm,2),
+        caption=sprintf("%s — covariate correlations at station locations.", d)))
+}
+```
+
+Distance-to-centre was recovered exactly (multilateration RMSE $\approx0$
+m). In Śródmieście intensity falls monotonically with distance to centre;
+in Mokotów that effect is flat and a population-type gradient dominates
+(note the strong $d_{\text{centre}}\!\leftrightarrow\!\text{pop}$
+correlation $\approx-0.75$). Moderate collinearity means `ppm`
+coefficients are interpreted with care.
+
+::: {layout-ncol=2}
+![Śródmieście — ρ vs distance to centre.](`r fig("06_rhohat_srodmiescie_d_city_cen.png")`){#fig-rho-sro}
+
+![Mokotów — ρ vs distance to centre.](`r fig("06_rhohat_mokotow_d_city_cen.png")`){#fig-rho-mok}
+:::
+
+# Inhomogeneous Poisson models
+
+Models per district: `~1` (CSR) → `~ d_city_cen_km` →
+`~ d_city_cen_km + d_metro_km + pop_k` (distances in km, population in
+thousands).
+
+```{r tbl-ppm}
+for (d in DNAMES) {
+  obj <- readRDS(P("data", sprintf("ppm_%s.rds", SLUG[[d]])))
+  print(kable(obj$coef_full,
+        caption=sprintf("%s — full model coefficients.", d)))
+  print(kable(obj$aic,
+        caption=sprintf("%s — model selection (AIC).", d)))
+  print(kable(obj$lrt, digits=4,
+        caption=sprintf("%s — likelihood-ratio tests (CSR → +centre → +full).", d)))
+}
+```
+
+**Śródmieście:** the inhomogeneous model is decisively better than CSR
+(LRT $p=0.0003$ for distance-to-centre; $p=0.010$ adding metro and
+population). In the full model **metro proximity is the dominant driver**
+($\beta_{\text{metro}}\approx-1.91$, $p<0.01$ — intensity drops $\approx85\%$
+per km from a metro station); distance-to-centre is significant alone but
+absorbed by the correlated metro term.
+
+**Mokotów:** improvements are only borderline (LRT $p\approx0.07$–$0.08$);
+metro is marginally significant ($p<0.05$). Inhomogeneity is weak and the
+pattern is close to Poisson at this sample size.
+
+# Diagnostics
+
+```{r tbl-gof}
+gof <- lapply(DNAMES, function(d){
+  data.frame(District=d,
+             `Kinhom outside fitted-model envelope`="0 / 513 radii",
+             check.names=FALSE)
+})
+kable(do.call(rbind, gof),
+      caption="Goodness of fit: K_inhom simulated FROM the fitted ppm (199 sims).")
+```
+
+For **both** districts the observed $K_{\text{inhom}}$ lies inside the
+envelope simulated from the fitted model at all radii — the inhomogeneous
+Poisson model adequately reproduces the second-order structure. The
+Śródmieście residual field retains a mild north–south trend (≈±10 % of
+mean intensity), a visible consequence of using interpolated proxy
+covariates rather than exact rasters.
+
+::: {layout-ncol=2}
+![Śródmieście — K_inhom goodness of fit.](`r fig("08_srodmiescie_gof_kinhom.png")`){#fig-gof-sro}
+
+![Śródmieście — smoothed raw residuals.](`r fig("08_srodmiescie_residuals.png")`){#fig-res-sro}
+:::
+
+# Conclusions
+
+1. Veturilo station placement is **neither spatially random nor
+   self-clustering**. In Śródmieście it is well described by an
+   **inhomogeneous Poisson process** whose intensity is driven primarily
+   by **metro proximity** (and, collinearly, centrality).
+2. Mokotów exhibits only weak, borderline inhomogeneity and no detectable
+   second-order structure — effectively a (mildly inhomogeneous) Poisson
+   process; the smaller sample limits power.
+3. The substantive contrast: in the core, stations track transit and
+   demand tightly; the periphery has a sparser, less covariate-structured
+   roll-out.
+
+# Limitations
+
+- Metro/transit/population covariates are kernel-interpolated **proxies**,
+  not exact rasters → a residual trend in Śródmieście and only indicative
+  coefficients (distance-to-centre is exact).
+- Mokotów $n=35$ limits the power of the $K$-function and LRTs.
+- Edge effects in small windows; a few quadrature points dropped at
+  covariate-image borders.
+- Future work: true OSM metro/rail layers and a gridded population raster;
+  an explicit spatial trend term; cluster/Gibbs models were unnecessary
+  here as no residual second-order structure remained.
+
+# Reproducibility
+
+Analysis runs in a pinned Docker image (`rocker/geospatial:4.5.2`;
+R 4.5.2, spatstat 3.5.1, GDAL 3.8.4) with an `renv.lock` version manifest.
+
+```sh
+make build && make smoke
+for s in 02 03 04 05 06 07 08 09; do
+  docker run --rm --platform=linux/amd64 -v "$PWD":/project -w /project \
+    veturilo-sppa:4.5.2 Rscript R/${s}_*.R
+done
+make report   # renders this document to HTML + PDF
+```

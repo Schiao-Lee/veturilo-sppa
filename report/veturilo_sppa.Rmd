@@ -1,0 +1,267 @@
+---
+title: "Spatial Point Pattern Analysis of Warsaw's Veturilo Bike-Sharing Network"
+subtitle: "Are stations clustered, and which urban covariates drive their intensity? A two-district study (Śródmieście vs. Mokotów)"
+author: "Xiao Li - 473533 & Thi Ngoc Dieu Doan - 473694"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: hide
+    self_contained: true
+    theme: cosmo
+    fig_width: 8
+    fig_height: 6
+  pdf_document:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+    fig_width: 7
+    fig_height: 5
+geometry: margin=1in
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
+suppressMessages({
+  library(spatstat)
+  library(knitr)
+})
+# Rendered from report/ ; resolve artifacts relative to project root.
+proj <- normalizePath(file.path(getwd(), ".."))
+P    <- function(...) file.path(proj, ...)            
+fig  <- function(x) file.path("..", "figures", x)  
+
+pp     <- readRDS(P("data", "ppp_districts.rds"))
+quad   <- readRDS(P("data", "eda_quadrat.rds"))
+DNAMES <- names(pp)
+SLUG   <- c(`Śródmieście` = "srodmiescie", `Mokotów` = "mokotow")
+```
+
+# Introduction
+
+Bike-sharing systems (BSS) have become a pivotal component of modern smart cities, offering a flexible, low-carbon alternative to motorised transport and helping to reduce urban emissions. Across many cities, BSS demand is far from random: it is shaped by the underlying urban fabric — transit access, population density and centrality — which makes station siting fundamentally a *spatial* planning decision. One such system is **Veturilo**, Warsaw's public bike-sharing network. This study takes the **placement of Veturilo stations** themselves as a spatial point pattern and asks two questions that point-pattern analysis can answer rigorously:
+
+1. **Do stations cluster**, or is their placement spatially random?
+2. If the pattern is structured, **which urban covariates drive station intensity**, and does an *inhomogeneous Poisson process* (independent points, spatially varying intensity) explain it — as opposed to genuine point-to-point interaction?
+
+We do not study all of Warsaw but **two contrasting districts**, which also keeps point counts and computation modest:
+
+- **Śródmieście** — the dense historic core.
+- **Mokotów** — a large, mixed, partly peripheral district.
+
+Using kernel intensity estimation, Ripley's $K$/$L$ and the pair correlation function with Monte-Carlo envelopes, nonparametric covariate analysis (`rhohat`) and inhomogeneous Poisson process models (`ppm`), we test whether an inhomogeneous Poisson process explains the observed pattern. Apparent clustering in Śródmieście disappears once spatially varying intensity is accounted for; the pattern is well described by an inhomogeneous Poisson process driven primarily by metro proximity. Mokotów shows only weak, borderline inhomogeneity and is effectively consistent with a Poisson process at its smaller sample size.
+
+# Literature review
+
+The methodological and empirical literature relevant to this study spans four strands: (i) the methodological foundations of spatial point processes and spatial econometrics, (ii) point-pattern analysis of *firm and facility location* in urban space, (iii) optimisation-based studies of bike-sharing siting, and (iv) ridership and demand modelling for bike-sharing systems.
+
+**Methodological foundations.** Our analytical toolkit is grounded in three standard references. Baddeley, Rubak and Turner (2015) provide the canonical treatment of spatial point patterns in `R` and of the `spatstat` package used throughout this study — covering kernel intensity estimation, Ripley's $K$/$L$ and pair-correlation $g(r)$ functions with Monte-Carlo envelopes, inhomogeneous Poisson and Gibbs models, and envelope-based goodness-of-fit testing. Kopczewska (2020) embeds these point-process tools in a broader applied spatial-statistics and spatial-econometrics workflow in `R`, which informs our choice of covariates and interpretation of intensity-driven inhomogeneity. Arbia, Espa and Giuliani (2021) develop the framework of *spatial microeconometrics*, treating individual economic units (firms, facilities, points of interest) as a realised spatial point pattern whose intensity is shaped by observable site-level covariates — precisely the perspective adopted here for Veturilo stations.
+
+**Point-pattern analysis of firm and facility location.** A series of micro-spatial studies by Arbia and co-authors operationalise this framework for *firm location*, and they are the closest empirical analogues to the present study. Arbia, Espa, Giuliani and Mazzitelli (2012) model high-tech firms in Milan as an *inhomogeneous* point process, showing — as we find for Veturilo stations in Śródmieście — that apparent clustering disappears once spatially varying intensity is accounted for. Arbia, Cella, Espa and Giuliani (2015) apply the same logic to food stores in Trento at the micro-spatial level, and Giuliani, Arbia and Espa (2014) extend Ripley's $K$ to weight points by firm size, addressing a limitation we share when stations differ in capacity. Bocci and Rocco (2016) explicitly frame manufacturing-firm location as a spatial point process with covariate-driven intensity, while Gómez-Antonio and Sweeney (2018) analyse Madrid's electronics sector by combining intensity modelling with second-order interaction tests — a workflow directly mirrored in our two-district analysis. Collectively, these studies establish that (a) urban facility and firm patterns are almost always inhomogeneous, (b) Ripley's $K$ against a homogeneous Poisson null systematically over-detects "clustering", and (c) the appropriate null is an inhomogeneous Poisson process with empirically estimated covariate intensity — the test we conduct here.
+
+**Bike-sharing station siting and optimisation.** A large applied literature treats station placement as an *optimisation* problem driven by demand suitability and accessibility. Chen et al. (2023) propose a three-stage framework for siting new docked stations combining demand suitability with spatial accessibility; Mix, Hurtubia and Raveau (2022) embed built-environment and accessibility variables directly into the location decision; Bencekri et al. (2024) integrate land use and retail context. Earlier, Liu et al. (2015) formulated station-site optimisation as a data-mining problem learned from observed usage, and Conrow, Murray and Fischer (2018) emphasised *equitable* access. These studies establish *that station placement is structured by the urban fabric* — transit, population, centrality — but they treat stations as candidates in a normative optimisation rather than as a realised spatial point pattern to be tested against a stochastic null.
+
+**Bike-sharing demand and ridership modelling.** A second strand focuses on *trips* rather than *stations*. Lee and Leung (2023) apply DTW-based time-series clustering and predictive analytics to bike-share demand, treating stations as fixed and modelling ridership over time. Venkadavarahan, Joji and Marisamynathan (2023) use spatial econometric regression to estimate bicycle-sharing trip production and its built-environment determinants. These approaches are powerful for understanding *use* of an existing network, but the unit of analysis is the trip or station-level ridership, not station locations as random spatial events.
+
+**Research gap and contribution.** Existing BSS research either *prescribes* where stations should go (optimisation) or models *how they are used* (ridership); existing point-process work on urban facilities concentrates on firms and retail rather than transport infrastructure. What is largely missing is a *descriptive-inferential* point-process view of bike-sharing station networks that asks whether the realised pattern is consistent with a covariate-driven Poisson process, and which urban covariates actually drive its intensity. Borrowing the methodological apparatus of spatial microeconometrics (Arbia, Espa and Giuliani 2021) and the `spatstat` toolkit (Baddeley, Rubak and Turner 2015), this study applies a focused workflow — kernel intensity, Ripley's $K$/$L$ and $g(r)$ with Monte-Carlo envelopes, nonparametric $\rho(Z)$, and inhomogeneous Poisson `ppm` with formal LRT/AIC and envelope-based diagnostics — to two contrasting Warsaw districts, separating *apparent* clustering from clustering induced by spatially varying intensity.
+
+# Data and study area
+
+Stations and their precomputed attributes come from the Mendeley dataset `pxp72h4wdg/1` (2023, CC BY 4.0). District boundaries are a static Warsaw *dzielnice* GeoJSON (a live Overpass query was unreliable). All geometry is projected to **EPSG:2180** (metric) so distances, areas and *K*-functions are in metres.
+
+```{r tbl-summary}
+rows <- lapply(DNAMES, function(d){
+  p <- pp[[d]]; a <- area.owin(Window(p))/1e6; nn <- nndist(unmark(p))
+  data.frame(District=d, `n stations`=npoints(p),
+             `Area (km²)`=round(a,1),
+             `Intensity (/km²)`=round(npoints(p)/a,2),
+             `Median NN (m)`=round(median(nn),0),
+             check.names=FALSE)
+})
+kable(do.call(rbind, rows),
+      caption="Observation windows and first-order summary. 379/383 stations matched a district (4 outside all polygons).")
+```
+
+Śródmieście packs stations roughly 2.5× more tightly than Mokotów - a
+first hint that intensity is far from constant.
+
+# Methods
+
+The workflow follows standard `spatstat` practice:
+
+- **Construction:** `ppp`/`owin` per district; urban covariates carried as point marks.
+- **Exploration:** kernel intensity (`density.ppp`, several bandwidths) and a quadrat $\chi^2$ test of complete spatial randomness (CSR).
+- **Second order:** Ripley's $K$, $L$ and the pair correlation $g(r)$ with 199 Monte-Carlo simulations, tested against **two** null models - a *homogeneous* Poisson process and an *inhomogeneous* Poisson process (kernel-estimated intensity). The contrast is the central test.
+- **Covariates:** nonparametric $\rho(Z)$ via `rhohat`. Distance to the city centre is reconstructed *exactly* by least-squares multilateration of the recorded station-to-centre distances; transit/population covariates are kernel-interpolated proxies.
+- **Model:** inhomogeneous Poisson `ppm`, compared to the homogeneous baseline by AIC and likelihood-ratio tests.
+- **Diagnostics:** $K_{\text{inhom}}$ envelopes simulated *from the fitted model*, smoothed residual fields, lurking-variable and Q–Q plots.
+
+# Exploratory analysis
+
+```{r tbl-quadrat}
+qr <- lapply(DNAMES, function(d){
+  qt <- quad[[d]]
+  data.frame(District=d,
+             `Chi-sq`=round(unname(qt$statistic),2),
+             df=unname(qt$parameter),
+             `p-value`=signif(qt$p.value,3),
+             check.names=FALSE)
+})
+kable(do.call(rbind, qr),
+      caption="Quadrat chi-squared test of homogeneous CSR (3x3 grid).")
+```
+
+Śródmieście rejects homogeneity ($p\approx0.03$); Mokotów does not ($p\approx0.09$) but with only ~4 expected points per quadrat the $\chi^2$ approximation is unreliable, and the density surfaces below show Mokotów is clearly inhomogeneous. This illustrates the low power of quadrat tests and motivates Monte-Carlo $K$/$L$ analysis.
+
+In Śródmieście, all three bandwidths show consistently high intensities along a central spine with several local hotspots, indicating multiple dense clusters rather than a single smooth gradient . In contrast, Mokotów exhibits a pronounced west–east intensity gradient, with a compact high‑intensity area in the west and much lower intensities towards the east, especially in the larger, more peripheral part of the district. Śródmieście’s station pattern is strongly inhomogeneous with several dense pockets, whereas Mokotów is dominated by a broad, directional gradient in station density, consistent with more peripheral, less transit‑served areas having fewer stations.
+
+![Śródmieście — kernel intensity at three bandwidths.](`r fig("04_kde_srodmiescie.png")`)
+
+![Mokotów — kernel intensity at three bandwidths. Note the steep west→east gradient.](`r fig("04_kde_mokotow.png")`)
+
+# Second-order analysis
+
+```{r tbl-kl}
+kl <- lapply(DNAMES, function(d){
+  E <- readRDS(P("data", sprintf("envelopes_%s.rds", SLUG[[d]])))
+  oc <- with(E$K_csr,   r[which(obs>hi|obs<lo)])
+  oi <- with(E$K_inhom, sum(obs>hi|obs<lo))
+  data.frame(District=d,
+    `K vs CSR: outside at r (m)` =
+      if(length(oc)) sprintf("[%.0f, %.0f]", min(oc), max(oc)) else "never",
+    `K vs inhom.: radii outside` =
+      sprintf("%d / %d", oi, length(E$K_inhom$r)),
+    check.names=FALSE)
+})
+kable(do.call(rbind, kl),
+      caption="Where the observed K leaves the 199-sim envelope, under the homogeneous (CSR) and inhomogeneous Poisson nulls.")
+```
+
+In Śródmieście, the observed $K$ rises **above** the CSR envelope at
+medium–large scales (apparent clustering) but lies **entirely inside** the
+*inhomogeneous* Poisson envelope at every radius: the clustering is an
+artefact of spatially varying intensity, not point interaction. Mokotów
+shows no detectable second-order departure (low power at $n=35$).
+Consistently, the combined intensity and $K-function$ plots indicate that both districts deviate from a simple homogeneous Poisson process, but the different reasons. In Śródmieście, a high and continuous band of intensity through the core and a strongly elevated $K(r)$ under CSR reflect large-scale clustering that disappears once inhomogeneity is modelled, whereas in Mokotów the west-east intensity gradient and only modest excursions of $K(r)$ around the CSR envelope are already well captured by an inhomogeneous Poisson model, leaving no evidence of additional interaction beyond that gradient. 
+
+![Two-district synthesis: intensity surface, K vs CSR, and K vs inhomogeneous Poisson.](`r fig("09_comparison.png")`)
+
+# Covariate analysis
+
+```{r tbl-cor, results='asis'}
+for (d in DNAMES) {
+  cm <- readRDS(P("data", sprintf("covariates_%s.rds", SLUG[[d]])))$cor
+  print(kable(round(cm,2),
+        caption=sprintf("%s - covariate correlations at station locations.", d)))
+}
+```
+
+Distance-to-centre was recovered exactly (multilateration RMSE $\approx0$ m). In Śródmieście intensity falls monotonically with distance to centre; in Mokotów that effect is flat and a population-type gradient dominates (note the strong $d_{\text{centre}}\!\leftrightarrow\!\text{pop}$ correlation $\approx-0.75$). Moderate collinearity means `ppm` coefficients are interpreted with care. Quantitatively, this suggests that in Śródmieście station siting closely tracks centrality, whereas in Mokotów the centre–periphery pattern is weaker and partly confounded with population gradients, so distance to centre alone is a less decisive predictor of where stations are placed.
+
+<div style="display:flex; gap:1rem;">
+<div style="flex:1;">![Śródmieście - ρ vs distance to centre](`r fig("06_rhohat_srodmiescie_d_city_cen.png")`)</div>
+<div style="flex:1;">![Mokotów - ρ vs distance to centre](`r fig("06_rhohat_mokotow_d_city_cen.png")`)</div>
+</div>
+
+# Inhomogeneous Poisson models
+
+Models per district: `~1` (CSR) → `~ d_city_cen_km` →
+`~ d_city_cen_km + d_metro_km + pop_k` (distances in km, population in
+thousands).
+
+```{r tbl-ppm, results='asis'}
+for (d in DNAMES) {
+  obj <- readRDS(P("data", sprintf("ppm_%s.rds", SLUG[[d]])))
+  print(kable(obj$coef_full,
+        caption=sprintf("%s - full model coefficients.", d)))
+  print(kable(obj$aic,
+        caption=sprintf("%s - model selection (AIC).", d)))
+  print(kable(obj$lrt, digits=4,
+        caption=sprintf("%s - likelihood-ratio tests (CSR → +centre → +full).", d)))
+}
+```
+
+**Śródmieście:** the inhomogeneous model is decisively better than CSR (LRT $p=0.0003$ for distance-to-centre; $p=0.010$ adding metro and population). In the full model **metro proximity is the dominant driver** ($\beta_{\text{metro}}\approx-1.91$, $p<0.01$ — intensity drops $\approx85\%$ per km from a metro station); distance-to-centre is significant alone but absorbed by the correlated metro term.
+
+**Mokotów:** improvements are only borderline (LRT $p\approx0.07$–$0.08$); metro is marginally significant ($p<0.05$). Inhomogeneity is weak and the pattern is close to Poisson at this sample size.
+
+# Diagnostics
+
+```{r tbl-gof}
+gof <- lapply(DNAMES, function(d){
+  data.frame(District=d,
+             `Kinhom outside fitted-model envelope`="0 / 513 radii",
+             check.names=FALSE)
+})
+kable(do.call(rbind, gof),
+      caption="Goodness of fit: K_inhom simulated FROM the fitted ppm (199 sims).")
+```
+
+For **both** districts the observed $K_{\text{inhom}}$ lies inside the envelope simulated from the fitted model at all radii - the inhomogeneous Poisson model adequately reproduces the second-order structure. The Śródmieście residual field retains a mild north–south trend (≈±10 % of mean intensity), a visible consequence of using interpolated proxy covariates rather than exact rasters. The goodness‑of‑fit plot confirms that 0 out of 513 radii leave the simulated envelope, and the smoothed residual surface shows a gradual shift from positive residuals in the north to negative residuals in the south of roughly $10^{-6}$ in intensity units, indicating only a small but systematic under‑ and over‑prediction at the extremes of the district.
+
+<div style="display:flex; gap:1rem;">
+<div style="flex:1;">![Śródmieście - K_inhom goodness of fit](`r fig("08_srodmiescie_gof_kinhom.png")`)</div>
+<div style="flex:1;">![Śródmieście - smoothed raw residuals](`r fig("08_srodmiescie_residuals.png")`)</div>
+</div>
+
+# Conclusions
+
+1. Veturilo station placement is **neither spatially random nor self-clustering**. In Śródmieście, it is well described by an **inhomogeneous Poisson process** whose intensity is driven primarily by **metro proximity** (and, collinearly, centrality). Stations are not just randomly scattered, much more tightly packed stations than in Mokotów, their pattern explained how close places are to metro and central areas. 
+
+2. Mokotów exhibits only weak, borderline inhomogeneity and no detectable second-order structure - effectively a (mildly inhomogeneous) Poisson process; the smaller sample limits power. This district has lower station density, more spread-out network with fewer stations. However, there are hints that metro and population matter, but the evidence is weaker, partly because there are fewer stations to learn from.
+
+3. The substantive contrast: in the core, stations track transit and demand tightly; the periphery has a sparser, less covariate-structured roll-out.
+
+# Limitations
+
+- Metro/transit/population covariates are kernel-interpolated **proxies**, not exact rasters → a residual trend in Śródmieście and only indicative coefficients (distance-to-centre is exact).
+- Mokotów $n=35$ limits the power of the $K$-function and LRTs.
+- Edge effects in small windows; a few quadrature points dropped at covariate-image borders.
+- Future work: true OSM metro/rail layers and a gridded population raster; an explicit spatial trend term; cluster/Gibbs models were unnecessary here as no residual second-order structure remained.
+
+# Reproducibility
+
+Analysis runs in a pinned Docker image (`rocker/geospatial:4.5.2`;
+R 4.5.2, spatstat 3.5.1, GDAL 3.8.4) with an `renv.lock` version manifest.
+
+```sh
+make build && make smoke
+for s in 02 03 04 05 06 07 08 09; do
+  docker run --rm --platform=linux/amd64 -v "$PWD":/project -w /project \
+    veturilo-sppa:4.5.2 Rscript R/${s}_*.R
+done
+make report   # renders this document to HTML + PDF
+```
+# References
+
+Arbia, G., Cella, P., Espa, G., & Giuliani, D. (2015). A micro spatial analysis of firm demography: The case of food stores in the area of Trento (Italy). *Empirical Economics*, 48, 923–937.
+
+Arbia, G., Espa, G., & Giuliani, D. (2021). *Spatial microeconometrics*. Routledge.
+
+Arbia, G., Espa, G., Giuliani, D., & Mazzitelli, A. (2012). Clusters of firms in an inhomogeneous space: The high-tech industries in Milan. *Economic Modelling*, 29(1), 3–11.
+
+Baddeley, A., Rubak, E., & Turner, R. (2015). *Spatial point patterns: methodology and applications with R*. CRC Press.
+
+Bencekri, M., Van Fan, Y., Lee, D., Choi, M., & Lee, S. (2024). Optimizing shared bike systems for economic gain: Integrating land use and retail. *Journal of Transport Geography*. https://doi.org/10.1016/j.jtrangeo.2024.103920
+
+Bocci, C., & Rocco, E. (2016). Modelling the location decisions of manufacturing firms with a spatial point process approach. *Journal of Applied Statistics*, 43(7), 1226–1239.
+
+Chen, W., Chen, X., Cheng, L., Chen, J., & Tao, S. (2023). Locating new docked bike sharing stations considering demand suitability and spatial accessibility. *Travel Behaviour and Society*. https://doi.org/10.1016/j.tbs.2023.100675
+
+Conrow, L., Murray, A., & Fischer, H. (2018). An optimization approach for equitable bicycle share station siting. *Journal of Transport Geography*, 69, 163–170. https://doi.org/10.1016/j.jtrangeo.2018.04.023
+
+Giuliani, D., Arbia, G., & Espa, G. (2014). Weighting Ripley's K-function to account for the firm dimension in the analysis of spatial concentration. *International Regional Science Review*, 37(3), 251–272.
+
+Gómez-Antonio, M., & Sweeney, S. (2018). Firm location, interaction, and local characteristics: A case study for Madrid's electronics sector. *Papers in Regional Science*, 97(3), 663–686.
+
+Kopczewska, K. (2020). *Applied spatial statistics and econometrics: data analysis in R*. Routledge.
+
+Lee, C., & Leung, E. (2023). Spatiotemporal analysis of bike-share demand using DTW-based clustering and predictive analytics. *Transportation Research Part E: Logistics and Transportation Review*. https://doi.org/10.1016/j.tre.2023.103361
+
+Liu, J., Li, Q., Qu, M., Chen, W., Yang, J., Xiong, H., Zhong, H., & Fu, Y. (2015). Station site optimization in bike sharing systems. *2015 IEEE International Conference on Data Mining*, 883–888. https://doi.org/10.1109/icdm.2015.99
+
+Mix, R., Hurtubia, R., & Raveau, S. (2022). Optimal location of bike-sharing stations: A built environment and accessibility approach. *Transportation Research Part A: Policy and Practice*. https://doi.org/10.1016/j.tra.2022.03.022
+
+Venkadavarahan, M., Joji, M., & Marisamynathan, S. (2023). Development of spatial econometric models for estimating the bicycle sharing trip activity. *Sustainable Cities and Society*. https://doi.org/10.1016/j.scs.2023.104861

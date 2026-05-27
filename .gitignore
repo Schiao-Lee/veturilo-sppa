@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+
+# Presentation (excluded from repo)
+presentation/
+
+# Backup files
+*.bak
+
+# R / renv
+.Rhistory
+.Rapp.history
+.RData
+.Ruserdata
+.Rproj.user/
+renv/library/
+renv/local/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/staging/
+
+# IDE
+.vscode/
+.idea/
+*.swp

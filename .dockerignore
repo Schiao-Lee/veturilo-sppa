@@ -1,0 +1,10 @@
+.git
+.Rproj.user
+.Rhistory
+.RData
+renv/library
+renv/staging
+figures/*
+!figures/.gitkeep
+report/_build
+*.log
